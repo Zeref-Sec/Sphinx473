@@ -82,6 +82,9 @@ class Person:
     # rather than observed in a source. Report as "likely", not confirmed.
     email_inferred: bool = False
     profiles: list[str] = field(default_factory=list)  # GitHub etc.
+    verification: str | None = None  # Hunter: valid | accept_all | unknown | invalid
+    last_seen: str | None = None  # most recent date a source showed the address
+    stale: bool = False  # address no longer on any page Hunter found it on
 
 
 @dataclass
@@ -117,6 +120,14 @@ class CodeHit:
     url: str
     query: str
     source: str = "github"
+    # Context analysis (see code_analysis.py). Previews are redacted.
+    score: int = 0
+    confidence: str = "unscored"  # high | medium | low | unscored
+    category: str = ""  # credential | internal_reference | mention | not_matched
+    reasons: list[str] = field(default_factory=list)
+    signals: list[dict] = field(default_factory=list)
+    client_repo: bool = False
+    fork: bool = False
 
 
 @dataclass

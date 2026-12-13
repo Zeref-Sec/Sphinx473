@@ -147,12 +147,12 @@ def main(argv=None) -> int:
     rp.add_argument("-o", "--output", help="write exports here instead of next to the dataset")
     rp.set_defaults(fn=cmd_report)
 
-    im = sub.add_parser("import", help="merge staff/emails/hosts from theHarvester JSON, CrossLinked or CSV")
+    im = sub.add_parser("import", help="merge theHarvester JSON, CrossLinked, CSV, or `shodan download` output")
     im.add_argument("dataset")
     im.add_argument("file")
-    im.add_argument("--format", choices=["auto", "csv", "harvester", "lines"], default="auto",
+    im.add_argument("--format", choices=["auto", "csv", "harvester", "lines", "shodan"], default="auto",
                     help="csv: name,email,position,... or CrossLinked names.csv; harvester: theHarvester JSON; "
-                         "lines: one email or full name per line")
+                         "lines: one email or full name per line; shodan: .json.gz from `shodan download`")
     im.set_defaults(fn=cmd_import)
     ip = sub.add_parser("import-people", help="alias of 'import' for CSV files")
     ip.add_argument("dataset")

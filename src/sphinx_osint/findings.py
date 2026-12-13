@@ -345,21 +345,45 @@ def _archived_files(ds: Dataset):
 
 
 def _code_leaks(ds: Dataset):
-    if ds.code:
-        repos = sorted({c.repo for c in ds.code})
-        yield _f(
-            title="Public source code referencing corporate domains alongside secret keywords",
-            severity="medium",
-            category="Information Disclosure",
-            description=(f"GitHub code search returned {len(ds.code)} file(s) across {len(repos)} public "
-                         "repositories that reference the client's domains next to keywords such as 'password', "
-                         "'token' or 'secret'. Requires manual review: many may be benign."),
-            impact="Hard-coded credentials or internal endpoints in public code can give direct access to systems.",
-            recommendation=("Review each file; rotate any exposed secrets; ask repository owners (or GitHub) to "
-                            "remove sensitive content; enable secret scanning on the client's own GitHub org."),
-            affected=[c.url for c in ds.code][:100],
-            evidence=["Source: GitHub code search API."],
-        )
+    if not ds.code:
+        return
+    scored = [c for c in ds.code if c.confidence != "unscored"]
+    strong = [c for c in ds.code if c.confidence in ("high", "medium")]
+    if not strong:
+        return  # only noise (mentions / unmatched tokens) - listed in the data table, no finding
+    high = [c for c in strong if c.confidence == "high"]
+    creds = [c for c in strong if c.category == "credential"]
+    repos = sorted({c.repo for c in strong})
+    client_repos = sorted({c.repo for c in strong if c.client_repo})
+
+    def line(c):
+        sig = c.signals[0] if c.signals else {}
+        where = f"L{sig['line']}: {sig['preview']}" if sig.get("preview") else "; ".join(c.reasons)
+        return f"[{c.confidence.upper()} {c.score}] {c.url} - {where}"
+
+    yield _f(
+        title="Credentials or secrets referencing the client in public source code",
+        severity="high" if high and creds else "medium",
+        category="Information Disclosure",
+        description=(f"GitHub code search and context analysis identified {len(strong)} file(s) across {len(repos)} "
+                     f"public repositories where the client's domain appears together with a probable secret "
+                     f"({len(high)} high confidence). Each file was checked for the exact domain, real secret "
+                     "formats (cloud keys, tokens, private keys, URLs with embedded credentials, non-placeholder "
+                     "password assignments) and their proximity; "
+                     f"{len(scored) - len(strong)} further search hits were assessed as noise and are listed in the "
+                     "code leaks table only."
+                     + (f" {len(client_repos)} repository(ies) belong to the client's own GitHub organisation."
+                        if client_repos else "")),
+        impact=("Valid credentials or keys in public code can give direct, unauthenticated access to email, "
+                "databases, cloud accounts or internal services, and are actively harvested by automated scanners."),
+        recommendation=("Treat every listed secret as compromised: rotate it, then remove it from the repository "
+                        "history (not just the latest commit). Ask third-party repository owners or GitHub to take "
+                        "content down. Enable secret scanning and push protection on the client's own GitHub org."),
+        affected=[line(c) for c in strong][:100],
+        evidence=["Source: GitHub code search API + file content analysis. Secret values are redacted; "
+                  "validity was not tested."],
+        references=["https://docs.github.com/en/code-security/secret-scanning"],
+    )
 
 
 def _doc_metadata(ds: Dataset):

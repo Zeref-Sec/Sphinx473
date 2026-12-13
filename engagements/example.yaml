@@ -44,6 +44,8 @@ options:
   http_timeout: 15
   # Max results pulled from DeHashed (each page costs credits).
   dehashed_max_results: 5000
+  # Max Hunter emails per domain (each 10 = 1 search credit; free plans get 10).
+  hunter_max_results: 100
   # Google dork provider: google_cse | serpapi | brave | none
   dork_provider: google_cse
   dork_max_results_per_query: 20

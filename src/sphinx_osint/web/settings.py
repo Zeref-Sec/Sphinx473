@@ -283,7 +283,8 @@ def validate_engagement(data: dict) -> tuple[dict, list[str]]:
         except ValueError:
             errs.append(f"Resolver must be an IP address: {r}")
     for k, lo, hi in (("threads", 1, 100), ("http_timeout", 3, 300), ("dehashed_max_results", 1, 10000),
-                      ("dork_max_results_per_query", 1, 100), ("max_documents", 0, 2000)):
+                      ("dork_max_results_per_query", 1, 100), ("max_documents", 0, 2000),
+                      ("hunter_max_results", 1, 1000)):
         if k in opts and not lo <= opts[k] <= hi:
             errs.append(f"{k} must be between {lo} and {hi}")
 

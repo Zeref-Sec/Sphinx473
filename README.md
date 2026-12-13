@@ -23,7 +23,7 @@ Use it **only against organisations you are authorised to assess**. Record the a
 | | Email inference from the observed address pattern (marked *inferred*) | no |
 | | Imports: theHarvester JSON, CrossLinked CSV/TXT, your own CSV | no |
 | Breach exposure | DeHashed, **metadata only**: passwords/hashes are removed in memory before anything is written | yes |
-| Code leaks | GitHub code search (domain + secret keywords) | yes |
+| Code leaks | GitHub code search + context scoring of each file (see below) | yes |
 | Google dorks | 19 dork categories (documents, configs, backups, keys, listings, VCS, paste sites, cloud buckets, shared drives...) via Google Programmable Search, SerpAPI or Brave, plus a manual click-through checklist | yes (checklist: no) |
 | Active (opt-in) | HTTP(S) probe of live hosts, AXFR zone transfer attempt | no |
 
@@ -99,9 +99,17 @@ Column names in `findings_canopy.csv` are generic. Map them to your Canopy findi
 
 ## Notes on providers
 
+- **GitHub code search** splits `"acme.com" password` into tokens, so raw hits are mostly noise (README text, unrelated libraries, split words). Sphinx fetches each matched file once and scores it 0-100:
+  - The exact in-scope domain (or an @domain email) must appear. Lookalikes such as `acme.com.evil.net` don't count.
+  - It must contain a real secret: a cloud/API token format, a private key, a URL with embedded credentials, or a password/key *assignment* whose value isn't a placeholder (`changeme`, `${VAR}`, `os.environ[...]`, `<your password>`...).
+  - Score depends on distance (same or adjacent line > nearby > far), file type (config/script up; tests, docs and vendored `node_modules` down), forks (down) and whether the repo belongs to the client's org (up).
+  - High (70+) and medium (40-69) hits go into the finding with **redacted** previews. Low hits stay in the code leaks table for reference. File contents and secret values are never stored.
+
 - **Google dorking**: scraping google.com directly breaches Google's terms and triggers CAPTCHAs, so it is not supported. Set `options.dork_provider` to `google_cse`, `serpapi` or `brave`. Google has closed its Custom Search JSON API to new customers and is retiring it, so if your key doesn't work, use SerpAPI or Brave. For `google_cse`, the engine must be set to *Search the entire web*. The checklist (`dork_checklist` sheet) is always produced for manual review.
 - **DeHashed**: uses the v2 API (`POST https://api.dehashed.com/v2/search`, `Dehashed-Api-Key` header). Each page uses credits, and `dehashed_max_results` caps it.
-- **Shodan**: host lookups work on any paid key. Search and DNS endpoints need a membership with query credits.
+- **Shodan**: host lookups (`/shodan/host/{ip}`) work on any key and cost no credits. Search with filters (`hostname:`, `ssl:`, `org:`) and `/dns/domain` need a membership/paid plan with **query credits**. A valid free key still gets 403 on search. Sphinx checks `/api-info` first: with no credits, search and DNS are *skipped* with the reason shown, and host lookups still run. Shodan's own error messages are shown in the run table, a query that times out (503) no longer stops the other queries, and searches stop when credits run out. **Settings > API keys > Test** shows your plan and remaining credits.
+- **Shodan CLI**: it uses the same API, key and plan limits, so it won't fix a plan error. It's useful for bulk exports: `shodan download acme 'ssl:"acme.com"'`, then `sphinx import <dataset> acme.json.gz`. Imported banners go through the same attribution checks.
+- **Hunter.io**: free plans return at most 10 emails per domain (larger requests return `pagination_error`). Sphinx falls back to 10 automatically, and `options.hunter_max_results` caps credit use (10 results = 1 search credit). Generic mailboxes (info@, sales@) aren't counted as staff. Hunter's verification status and last-seen date are recorded, and addresses no longer on any source page are flagged as *stale*.
 - **LinkedIn**: never scraped or logged into, since that breaches LinkedIn's terms. Profile titles come from search engine results via your search API, which is the same technique CrossLinked uses. Tools that need a LinkedIn login (e.g. linkedin2username) are deliberately not integrated.
 - **theHarvester / CrossLinked**: run them yourself and `sphinx import` the output (`theHarvester -d acme.com -b all -f out` gives `out.json`; CrossLinked gives `names.csv` / `names.txt`). Scope is enforced on import.
 - **Companies House**: free key from the Companies House developer hub. Set `scope.companies_house_numbers`.

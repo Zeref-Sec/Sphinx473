@@ -16,25 +16,57 @@ log = logging.getLogger("sphinx")
 
 
 class Hunter(Collector):
+    """Hunter.io domain search.
+
+    Free plans cap limit+offset at 10 (larger requests return a
+    pagination_error), and each request of up to 10 results costs a search
+    credit - so we start at the plan's page size and stop at
+    options.hunter_max_results. Generic mailboxes (info@, sales@) are kept out
+    of the staff list; Hunter's verification status and last-seen date are
+    recorded so stale addresses can be spotted."""
+
     name = "hunter"
     phase = "people"
     requires = ("HUNTER_API_KEY",)
+    API = "https://api.hunter.io/v2/domain-search"
+
+    def _get(self, params: dict):
+        r = self.http.get(self.API, params={**params, "api_key": self.cfg.key("HUNTER_API_KEY")})
+        if r.status_code >= 400:
+            try:
+                err = (r.json().get("errors") or [{}])[0]
+            except ValueError:
+                err = {}
+            return None, r.status_code, err.get("id", ""), err.get("details") or r.text[:200]
+        return r.json(), r.status_code, "", ""
 
     def collect(self) -> int:
-        added = 0
+        from .base import Skip
+
+        cap = max(1, self.cfg.options.hunter_max_results)
+        added = generic = 0
         for dom in self.cfg.email_domains:
-            offset, limit = 0, 100
-            for _ in range(20):
-                r = self.http.get(
-                    "https://api.hunter.io/v2/domain-search",
-                    params={"domain": dom, "api_key": self.cfg.key("HUNTER_API_KEY"), "limit": limit, "offset": offset},
-                )
-                if r.status_code == 400 and offset:
-                    break  # plan limit on pagination
-                r.raise_for_status()
-                body = r.json()
+            limit, offset = min(100, cap), 0
+            while offset < cap:
+                body, status, err_id, details = self._get({"domain": dom, "limit": limit, "offset": offset})
+                if body is None:
+                    if err_id == "pagination_error" or (status == 400 and "limit" in details.lower()):
+                        if offset == 0 and limit > 10:
+                            log.info("hunter: plan limits results per domain; retrying with limit=10")
+                            limit = 10
+                            continue
+                        self.note(f"{dom}: plan result limit reached at {offset}")
+                        break
+                    if status == 401:
+                        raise RuntimeError(f"Hunter rejected the API key: {details}")
+                    if status == 403 or err_id in ("usage_exceeded", "too_many_requests"):
+                        if added:
+                            self.note(f"stopped: {details}")
+                            return added
+                        raise Skip(f"Hunter: {details}")
+                    raise RuntimeError(f"Hunter error {status} {err_id}: {details}")
                 data = body.get("data", {})
-                self.save(f"{dom}_{offset}", body, {"domain": dom, "offset": offset})
+                self.save(f"{dom}_{offset}", body, {"domain": dom, "offset": offset, "limit": limit})
                 if data.get("pattern"):
                     self.ds.email_pattern[dom] = f"{data['pattern']}@{dom}"
                 emails = data.get("emails", [])
@@ -42,17 +74,27 @@ class Hunter(Collector):
                     email = (e.get("value") or "").lower()
                     if not self.scope.email_in_scope(email):
                         continue
+                    if e.get("type") == "generic" and not (e.get("first_name") or e.get("last_name")):
+                        generic += 1
+                        continue
                     name = " ".join(x for x in (e.get("first_name"), e.get("last_name")) if x) or None
-                    self.ds.add_person(
+                    srcs = e.get("sources") or []
+                    last_seen = max((x.get("last_seen_on") or "" for x in srcs), default="") or None
+                    p = self.ds.add_person(
                         email, "hunter", name=name, position=e.get("position"),
                         department=e.get("department"), linkedin=e.get("linkedin"),
                         confidence=e.get("confidence"),
+                        verification=(e.get("verification") or {}).get("status"), last_seen=last_seen,
                     )
+                    if srcs and not any(x.get("still_on_page") for x in srcs):
+                        p.stale = True
                     added += 1
                 total = (body.get("meta") or {}).get("results", 0)
                 offset += limit
                 if not emails or offset >= total:
                     break
+        if generic:
+            self.note(f"{generic} generic mailbox(es) (info@, sales@...) not counted as staff")
         return added
 
 
@@ -154,42 +196,101 @@ def _link_breaches_to_people(ds: Dataset) -> None:
 
 
 class GitHubCode(Collector):
-    """GitHub code search for the client's domains next to secret-ish words.
-    Returns file locations only - review each manually."""
+    """GitHub code search for the client's domains next to secret keywords.
+
+    Code search tokenises queries, so raw hits are noisy (README sentences,
+    unrelated libraries, split tokens). Every matched file is fetched once and
+    scored by code_analysis.analyse(): exact domain present, real secret
+    formats/assignments, distance between them, file type. File contents and
+    secret values are never stored - only redacted previews."""
 
     name = "github"
     phase = "people"
     requires = ("GITHUB_TOKEN",)
-    TERMS = ["password", "passwd", "secret", "api_key", "apikey", "token", "smtp", "jdbc", "BEGIN RSA PRIVATE KEY"]
+    TERMS = ["password", "passwd", "secret", "api_key", "apikey", "token", "smtp", "jdbc", "connectionstring",
+             "PRIVATE KEY"]
+    MAX_FILE_BYTES = 1_000_000
 
-    def collect(self) -> int:
+    def _headers(self, accept="application/vnd.github+json"):
+        return {"Authorization": f"Bearer {self.cfg.key('GITHUB_TOKEN')}", "Accept": accept,
+                "X-GitHub-Api-Version": "2022-11-28"}
+
+    def _search(self, q: str) -> list[dict]:
         import time
 
-        headers = {
-            "Authorization": f"Bearer {self.cfg.key('GITHUB_TOKEN')}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-        seen = {h.url for h in self.ds.code}
+        items = []
+        for page in range(1, 4):  # up to 300 results per query
+            for attempt in range(3):
+                r = self.http.get("https://api.github.com/search/code",
+                                  params={"q": q, "per_page": 100, "page": page}, headers=self._headers())
+                if r.status_code in (403, 429) and ("rate limit" in r.text.lower() or "secondary" in r.text.lower()):
+                    wait = int(r.headers.get("Retry-After") or 60)
+                    log.warning("github: rate limited, waiting %ss", wait)
+                    time.sleep(min(wait, 120))
+                    continue
+                break
+            if r.status_code == 422:  # query rejected / past result window
+                break
+            r.raise_for_status()
+            batch = r.json().get("items", [])
+            items += batch
+            time.sleep(6.5)  # code search: 10 requests/min
+            if len(batch) < 100:
+                break
+        return items
+
+    def _fetch(self, item: dict) -> str | None:
+        """Raw file content via the contents API (pinned to the matched commit)."""
+        r = self.http.get(item["url"], headers=self._headers("application/vnd.github.raw+json"), stream=True)
+        if r.status_code != 200:
+            return None
+        buf = bytearray()
+        for chunk in r.iter_content(65536):
+            buf += chunk
+            if len(buf) > self.MAX_FILE_BYTES:
+                return None
+        if b"\x00" in buf[:8000]:
+            return None  # binary
+        return buf.decode("utf-8", "replace")
+
+    def collect(self) -> int:
+        from ..code_analysis import analyse
+
+        client_orgs = {o.lower() for o in self.cfg.github_orgs}
+        found: dict[str, tuple[dict, str]] = {}
         for dom in self.cfg.domains:
             for term in self.TERMS:
-                q = f'"{dom}" {term}'
-                r = self.http.get("https://api.github.com/search/code", params={"q": q, "per_page": 100}, headers=headers)
-                if r.status_code == 403 and "rate limit" in r.text.lower():
-                    log.warning("github: rate limited, sleeping 60s")
-                    time.sleep(60)
-                    r = self.http.get("https://api.github.com/search/code", params={"q": q, "per_page": 100}, headers=headers)
-                r.raise_for_status()
-                data = r.json()
-                items = data.get("items", [])
-                self.save(q, [{"repo": i["repository"]["full_name"], "path": i["path"], "url": i["html_url"]} for i in items])
+                q = f'"{dom}" "{term}"' if " " in term else f'"{dom}" {term}'
+                items = self._search(q)
+                self.save(q, [{"repo": i["repository"]["full_name"], "path": i["path"], "url": i["html_url"]}
+                              for i in items])
                 for i in items:
-                    if i["html_url"] in seen:
-                        continue
-                    seen.add(i["html_url"])
-                    self.ds.code.append(CodeHit(repo=i["repository"]["full_name"], path=i["path"], url=i["html_url"], query=q))
-                time.sleep(6.5)  # code search: 10 req/min
-        return len(self.ds.code)
+                    found.setdefault(i["html_url"], (i, q))
+        already = {h.url for h in self.ds.code}
+        todo = [(i, q) for url, (i, q) in found.items() if url not in already]
+        log.info("github: scoring %d unique files", len(todo))
+
+        def work(pair):
+            item, q = pair
+            text = self._fetch(item)
+            repo = item["repository"]
+            hit = CodeHit(repo=repo["full_name"], path=item["path"], url=item["html_url"], query=q,
+                          client_repo=repo["owner"]["login"].lower() in client_orgs, fork=bool(repo.get("fork")))
+            if text is None:
+                hit.confidence, hit.reasons = "unscored", ["file could not be fetched (binary, too large or removed)"]
+                return hit
+            a = analyse(text, self.cfg.domains, item["path"], hit.client_repo, hit.fork)
+            hit.score, hit.confidence, hit.category = a.score, a.confidence, a.category
+            hit.reasons, hit.signals = a.reasons, a.signals
+            return hit
+
+        for _, hit in self.parallel(work, todo, threads=4):
+            if hit is not None:
+                self.ds.code.append(hit)
+        self.ds.code.sort(key=lambda h: -h.score)
+        self.save("scored", [{"url": h.url, "score": h.score, "confidence": h.confidence, "reasons": h.reasons,
+                              "signals": h.signals} for h in self.ds.code])
+        return sum(1 for h in self.ds.code if h.confidence in ("high", "medium"))
 
 
 def import_people_csv(ds: Dataset, path: Path, scope) -> int:
@@ -259,9 +360,22 @@ def import_lines(ds: Dataset, path: Path, scope) -> int:
     return n
 
 
+def _sniff(path: Path) -> str:
+    if path.suffix.lower() == ".gz":
+        return "shodan"
+    if path.suffix.lower() == ".csv":
+        return "csv"
+    if path.suffix.lower() in (".json", ".jsonl"):
+        head = path.read_text(encoding="utf-8", errors="replace")[:4000]
+        return "shodan" if '"ip_str"' in head else "harvester"
+    return "lines"
+
+
 def import_file(ds: Dataset, path: Path, scope, fmt: str = "auto") -> int:
+    from .shodan_ import import_shodan_file
+
     path = Path(path)
     if fmt == "auto":
-        suffix = path.suffix.lower()
-        fmt = {"json": "harvester", ".json": "harvester", ".csv": "csv"}.get(suffix, "lines")
-    return {"csv": import_people_csv, "harvester": import_harvester_json, "lines": import_lines}[fmt](ds, path, scope)
+        fmt = _sniff(path)
+    return {"csv": import_people_csv, "harvester": import_harvester_json, "lines": import_lines,
+            "shodan": import_shodan_file}[fmt](ds, path, scope)

@@ -54,6 +54,8 @@ class Options:
     threads: int = 20
     http_timeout: int = 15
     dehashed_max_results: int = 5000
+    # Hunter: max emails per domain (each 10 results = 1 search credit).
+    hunter_max_results: int = 100
     dork_provider: str = "google_cse"
     dork_max_results_per_query: int = 20
     dork_delay: float = 1.5

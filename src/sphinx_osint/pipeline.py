@@ -11,7 +11,7 @@ from pathlib import Path
 from . import findings, reporting
 from .review import apply_review, load_review
 from .collectors import PIPELINE
-from .collectors.base import Context
+from .collectors.base import Context, Skip
 from .config import Config
 from .http import Evidence, make_session
 from .models import CollectorRun, Dataset, now_iso
@@ -72,11 +72,16 @@ def run(cfg: Config, outdir: Path, active: bool, only: set[str] | None = None, s
         try:
             n = c.collect()
             dt = time.monotonic() - t0
-            ds.runs.append(CollectorRun(c.name, "ok", f"{dt:.0f}s", n or 0, started))
+            detail = "; ".join([f"{dt:.0f}s"] + c.notes)
+            ds.runs.append(CollectorRun(c.name, "ok", detail[:500], n or 0, started))
             log.info("[%s] done: %s item(s) in %.0fs", c.name, n, dt)
+        except Skip as exc:
+            log.info("[%s] skipped: %s", c.name, exc)
+            ds.runs.append(CollectorRun(c.name, "skipped", str(exc)[:300], 0, started))
         except Exception as exc:  # noqa: BLE001 - one source failing must not stop the run
             log.error("[%s] failed: %s", c.name, exc)
-            ds.runs.append(CollectorRun(c.name, "error", str(exc)[:300], 0, started))
+            detail = "; ".join([str(exc)] + c.notes)
+            ds.runs.append(CollectorRun(c.name, "error", detail[:500], 0, started))
         ds.save(checkpoint)
 
     ds.findings = findings.generate(ds)

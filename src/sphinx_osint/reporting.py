@@ -86,9 +86,10 @@ def tables(ds: Dataset) -> dict[str, tuple[list[str], list[list]]]:
     )
 
     t["people"] = (
-        ["Name", "Email", "Email status", "Position", "Department", "LinkedIn", "Other profiles",
-         "Hunter confidence", "Breach records", "Sources"],
+        ["Name", "Email", "Email status", "Verification", "Last seen", "Position", "Department", "LinkedIn",
+         "Other profiles", "Hunter confidence", "Breach records", "Sources"],
         [[p.name or "", p.email or "", ("inferred from pattern" if p.email_inferred else "observed") if p.email else "",
+          (p.verification or "") + (" (stale)" if p.stale else ""), p.last_seen or "",
           p.position or "", p.department or "", p.linkedin or "", ", ".join(p.profiles),
           p.confidence if p.confidence is not None else "", p.in_breaches, ", ".join(sorted(p.sources))]
          for p in sorted(ds.people.values(), key=lambda p: ((p.name or "~").lower(), p.email or ""))],
@@ -130,7 +131,13 @@ def tables(ds: Dataset) -> dict[str, tuple[list[str], list[list]]]:
         [[r["domain"], r["category"], r["dork"], r["google"], r["bing"], r["description"], "", ""]
          for r in manual_links(ds.scope.get("domains", []))],
     )
-    t["code_leaks"] = (["Repository", "Path", "URL", "Query"], [[c.repo, c.path, c.url, c.query] for c in ds.code])
+    t["code_leaks"] = (
+        ["Confidence", "Score", "Category", "Repository", "Path", "URL", "Why", "Redacted preview", "Client repo",
+         "Query"],
+        [[c.confidence, c.score, c.category, c.repo, c.path, c.url, "; ".join(c.reasons),
+          (f"L{c.signals[0]['line']}: {c.signals[0]['preview']}" if c.signals else ""),
+          "yes" if c.client_repo else "", c.query] for c in sorted(ds.code, key=lambda c: -c.score)],
+    )
     t["archived_urls"] = (["URL"], [[u] for u in ds.urls])
     t["collector_runs"] = (
         ["Collector", "Status", "Items", "Detail", "Started"],

@@ -50,8 +50,15 @@ def _services(ds: Dataset):
 
 def _people(ds: Dataset):
     cols = ["Name", "Email", "Email status", "Position", "LinkedIn / profiles", "Breaches", "Sources"]
+
+    def status(p):
+        if not p.email:
+            return ""
+        s = "inferred" if p.email_inferred else (p.verification or "observed")
+        return s + (" · stale" if p.stale else "") + (f" · seen {p.last_seen}" if p.last_seen else "")
+
     return cols, [(k, [
-        p.name or "", p.email or "", ("inferred" if p.email_inferred else "observed") if p.email else "",
+        p.name or "", p.email or "", status(p),
         p.position or "", " ".join(([p.linkedin] if p.linkedin else []) + p.profiles), p.in_breaches,
         ", ".join(sorted(p.sources)),
     ]) for k, p in sorted(ds.people.items(), key=lambda kv: ((kv[1].name or "~").lower(), kv[0]))]
@@ -75,7 +82,11 @@ def _dorks(ds: Dataset):
 
 
 def _code(ds: Dataset):
-    return ["Repository", "Path", "URL", "Query"], [(c.url, [c.repo, c.path, c.url, c.query]) for c in ds.code]
+    cols = ["Confidence", "Score", "Repository / path", "URL", "Why", "Redacted preview"]
+    return cols, [(c.url, [
+        c.confidence + (" (client repo)" if c.client_repo else ""), c.score, f"{c.repo} / {c.path}", c.url,
+        "; ".join(c.reasons), (f"L{c.signals[0]['line']}: {c.signals[0]['preview']}" if c.signals else ""),
+    ]) for c in sorted(ds.code, key=lambda c: -c.score)]
 
 
 def _urls(ds: Dataset):

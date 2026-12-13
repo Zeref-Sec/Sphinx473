@@ -16,6 +16,11 @@ from ..scope import Scope
 log = logging.getLogger("sphinx")
 
 
+class Skip(Exception):
+    """Raise from collect() when a source can't run (plan limits, nothing to
+    do). Recorded as 'skipped' with the message, not as an error."""
+
+
 @dataclass
 class Context:
     cfg: Config
@@ -40,6 +45,12 @@ class Collector:
         self.scope = ctx.scope
         self.ds = ctx.ds
         self.http = ctx.session
+        self.notes: list[str] = []
+
+    def note(self, msg: str) -> None:
+        """Partial problems worth showing in the run table (e.g. 2 of 9 queries failed)."""
+        log.warning("[%s] %s", self.name, msg)
+        self.notes.append(msg)
 
     def available(self) -> tuple[bool, str]:
         missing = [k for k in self.requires if not self.cfg.key(k)]
