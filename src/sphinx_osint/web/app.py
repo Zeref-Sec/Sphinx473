@@ -27,6 +27,7 @@ from ..models import Dataset
 from ..reporting import FORMATS, stats, write_selected
 from ..review import (TABLES as REVIEW_TABLES, apply_finding_edits, apply_review, load_review, save_review,
                       set_excluded, set_finding)
+from . import settings as st
 from .tables import TABLES
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -108,6 +109,9 @@ def create_app(root: Path, output: Path) -> Flask:
     def configs() -> list[str]:
         d = app.config["ROOT"] / "engagements"
         return sorted(p.name for p in d.glob("*.yaml")) if d.is_dir() else []
+
+    def env_path() -> Path:
+        return app.config["ROOT"] / ".env"
 
     # ------------------------------------------------------------ pages
     @app.get("/")
@@ -247,6 +251,71 @@ def create_app(root: Path, output: Path) -> Flask:
         if not p.is_file():
             abort(404)
         return send_file(p, as_attachment=True, download_name=f"{eid}_{name}")
+
+    # ------------------------------------------------------------ settings
+    @app.get("/settings")
+    def settings_page():
+        return render_template("settings.html", token=app.config["TOKEN"])
+
+    @app.get("/api/keys")
+    def api_keys():
+        return jsonify(keys=st.key_status(env_path()), env_file=str(env_path()))
+
+    @app.post("/api/keys")
+    def api_keys_set():
+        body = request.get_json(force=True)
+        updates = {k: (v if isinstance(v, str) else None) for k, v in (body.get("updates") or {}).items()}
+        try:
+            with lock:
+                st.write_env(env_path(), updates)
+        except ValueError as exc:
+            abort(400, str(exc))
+        return jsonify(ok=True, keys=st.key_status(env_path()))
+
+    @app.post("/api/keys/test")
+    def api_keys_test():
+        name = (request.get_json(force=True) or {}).get("name", "")
+        from ..http import make_session
+
+        ok, msg = st.test_key(make_session(15), env_path(), name)
+        return jsonify(ok=ok, message=msg)
+
+    @app.get("/api/engagement-files")
+    def api_eng_files():
+        return jsonify(files=st.list_engagements(app.config["ROOT"]))
+
+    @app.get("/api/engagement-files/<file>")
+    def api_eng_file(file):
+        try:
+            return jsonify(st.read_engagement(app.config["ROOT"], file))
+        except FileNotFoundError:
+            abort(404)
+        except ValueError as exc:
+            abort(400, str(exc))
+
+    @app.post("/api/engagement-files")
+    def api_eng_save():
+        body = request.get_json(force=True)
+        file = body.get("file") or st.slug_file((body.get("data") or {}).get("engagement", {}).get("client", ""))
+        try:
+            with lock:
+                errors = st.save_engagement(app.config["ROOT"], file, body.get("data") or {},
+                                            overwrite=bool(body.get("overwrite")))
+        except ValueError as exc:
+            errors = [str(exc)]
+        if errors:
+            return jsonify(ok=False, errors=errors), 400
+        return jsonify(ok=True, file=file)
+
+    @app.post("/api/engagement-files/<file>/delete")
+    def api_eng_delete(file):
+        try:
+            st.delete_engagement(app.config["ROOT"], file)
+        except FileNotFoundError:
+            abort(404)
+        except ValueError as exc:
+            abort(400, str(exc))
+        return jsonify(ok=True)
 
     # ------------------------------------------------------------ runs
     @app.post("/api/run")

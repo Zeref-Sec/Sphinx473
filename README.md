@@ -42,9 +42,10 @@ Use it **only against organisations you are authorised to assess**. Record the a
 git clone <this repo>; cd Sphinx
 python -m venv .venv
 .venv\Scripts\pip install -e ".[dev]"
-copy .env.example .env          # add API keys; blank keys just disable that collector
-copy engagements\example.yaml engagements\client.yaml   # edit scope
+.venv\Scripts\sphinx web        # then Settings -> API keys / New engagement
 ```
+
+Everything can be set up in the web UI (**Settings**). Alternatively, edit the files by hand: copy `.env.example` to `.env` and `engagements\example.yaml` to `engagements\<client>.yaml`.
 
 Both `.env` and `engagements/*.yaml` (except the example) are git-ignored, as is `output/`. Client data never gets committed.
 
@@ -66,7 +67,10 @@ Progress is checkpointed to `sphinx.json` after each collector. One failing sour
 
 ## Web UI (`sphinx web`)
 
-A local review console for results in `output/`:
+A local console for setting up, running and reviewing engagements:
+
+- **Settings > API keys**: paste keys and they're saved to `.env`. Saved values are never sent back to the browser (only the last 4 characters are shown). **Test** checks a key against the provider's free account/status endpoint without spending search credits. Keys set as real environment variables override `.env` and are labelled as such.
+- **Settings > Engagements**: create, edit, duplicate or delete engagement files through a form. Domains, CIDRs, Companies House numbers, GitHub org names and option ranges are validated before saving, and an authorisation statement is required. `example.yaml` is the tracked template and is read-only, so duplicate it instead.
 
 - **Overview**: severity counts, attack-surface stats (raw vs after review), per-source collection status.
 - **Findings**: edit title, severity, description, impact and recommendation, add analyst notes, or exclude a finding. Only real changes are stored, so regenerated text isn't hidden by stale copies.

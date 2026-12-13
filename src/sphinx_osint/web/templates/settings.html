@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Settings - Sphinx{% endblock %}
+{% block crumbs %}<span class="crumb">Settings</span>{% endblock %}
+{% block body %}
+<nav class="tabs" id="tabs">
+  <button data-tab="engagements" class="active">Engagements</button>
+  <button data-tab="keys">API keys</button>
+</nav>
+
+<section class="view" id="view-engagements">
+  <div class="panel" id="eng-list-panel">
+    <div class="panel-head">
+      <h2>Engagement files</h2>
+      <span class="muted small">Stored in engagements/ (git-ignored except the template)</span>
+      <span class="spacer"></span>
+      <button class="btn primary" id="eng-new">New engagement</button>
+    </div>
+    <table class="grid" id="eng-files">
+      <thead><tr><th>File</th><th>Client</th><th>Engagement</th><th>Domains</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <form class="panel" id="eng-form" hidden novalidate>
+    <div class="panel-head">
+      <h2 id="form-title">New engagement</h2>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="form-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+    <ul class="errors" id="form-errors" hidden></ul>
+
+    <fieldset>
+      <legend>Engagement</legend>
+      <div class="form-grid">
+        <label>Client name *<input name="engagement.client" required></label>
+        <label>Engagement name<input name="engagement.name" placeholder="External Exposure Assessment"></label>
+        <label>Reference<input name="engagement.reference" placeholder="ENG-2026-001"></label>
+        <label>File name<input name="file" placeholder="auto from client name" pattern="[a-z0-9][a-z0-9_-]*\.yaml">
+          <span class="hint">lower-case, ends in .yaml</span></label>
+        <label class="wide">Authorisation held *<textarea name="engagement.authorisation" rows="2"
+          placeholder="Signed SoW dated 2026-12-01, passive OSINT only"></textarea>
+          <span class="hint">Printed in every report.</span></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Scope</legend>
+      <p class="hint">One value per line. Everything collected is filtered against this scope.</p>
+      <div class="form-grid">
+        <label>Root domains *<textarea name="scope.domains" rows="4" placeholder="acme.com&#10;acme.co.uk"></textarea></label>
+        <label>Organisation names (RDAP / ASN)<textarea name="scope.org_names" rows="4" placeholder="ACME Corp&#10;ACME Corporation Ltd"></textarea>
+          <span class="hint">Used to mark IPs as client-owned. Strongly recommended.</span></label>
+        <label>Client IP ranges (CIDR)<textarea name="scope.netblocks" rows="4" placeholder="203.0.113.0/24"></textarea></label>
+        <label>Exclude hosts<textarea name="scope.exclude" rows="4" placeholder="legacy.acme.com"></textarea>
+          <span class="hint">Host and its subdomains are dropped.</span></label>
+        <label>Email domains<textarea name="scope.email_domains" rows="3" placeholder="defaults to root domains"></textarea></label>
+        <label>LinkedIn company names<textarea name="scope.linkedin_company_names" rows="3" placeholder="defaults to organisation names"></textarea></label>
+        <label>GitHub organisations<textarea name="scope.github_orgs" rows="3" placeholder="acme-corp"></textarea></label>
+        <label>Companies House numbers<textarea name="scope.companies_house_numbers" rows="3" placeholder="01234567"></textarea></label>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Options</legend>
+      <div class="form-grid">
+        <label>Dork / search provider
+          <select name="options.dork_provider">
+            <option value="serpapi">SerpAPI</option>
+            <option value="brave">Brave Search</option>
+            <option value="google_cse">Google Programmable Search</option>
+            <option value="none">None (manual checklist only)</option>
+          </select></label>
+        <label>Results per dork<input type="number" name="options.dork_max_results_per_query" min="1" max="100"></label>
+        <label>Delay between dorks (s)<input type="number" step="0.1" name="options.dork_delay" min="0"></label>
+        <label>DeHashed max results<input type="number" name="options.dehashed_max_results" min="1" max="10000">
+          <span class="hint">Each page uses credits.</span></label>
+        <label>Threads<input type="number" name="options.threads" min="1" max="100"></label>
+        <label>HTTP timeout (s)<input type="number" name="options.http_timeout" min="3" max="300"></label>
+        <label>Max documents<input type="number" name="options.max_documents" min="0" max="2000"></label>
+        <label>DNS resolvers<textarea name="options.dns_resolvers" rows="3"></textarea></label>
+        <label class="check"><input type="checkbox" name="options.infer_emails"> Infer emails from the address pattern</label>
+        <label class="check"><input type="checkbox" name="options.fetch_documents"> Download live documents from client sites (sends traffic)</label>
+        <label class="check"><input type="checkbox" name="options.active"> Active checks by default (HTTP probe, AXFR)</label>
+      </div>
+    </fieldset>
+  </form>
+</section>
+
+<section class="view" id="view-keys" hidden>
+  <div class="panel">
+    <div class="panel-head">
+      <h2>API keys</h2>
+      <span class="muted small" id="env-file"></span>
+    </div>
+    <p class="muted small">Keys are saved to <code>.env</code> (git-ignored). Saved values are never sent back to the browser; only
+      the last 4 characters are shown. A blank key just disables that source. "Test" calls a free account/status endpoint and
+      uses no search credits.</p>
+    <table class="grid keys" id="keys-table"><tbody></tbody></table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='settings.js') }}"></script>{% endblock %}
