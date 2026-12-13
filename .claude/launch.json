@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sphinx-web",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "sphinx_osint",
+        "web",
+        "--port",
+        "8473"
+      ],
+      "port": 8473,
+      "url": "http://127.0.0.1:8473"
+    }
+  ]
+}

@@ -17,5 +17,6 @@ venv/
 build/
 dist/
 
-# Local tool settings (machine-specific paths)
-.claude/
+# Local Claude settings; launch.json (no machine-specific paths) is shared
+.claude/*
+!.claude/launch.json
