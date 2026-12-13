@@ -1,0 +1,43 @@
+# Engagement definition. Copy to engagements/<client>.yaml (git-ignored).
+# Everything Sphinx collects is filtered against this scope, so be precise.
+
+engagement:
+  name: "ACME Corp External Exposure Assessment"
+  client: "ACME Corp"
+  reference: "ENG-2026-001"
+  # Record the authorisation you hold. Printed in every report.
+  authorisation: "Signed SoW dated 2026-12-01, passive OSINT only"
+
+scope:
+  # Root domains owned by the client. Subdomains of these are in scope.
+  domains:
+    - acme.com
+    - acme.co.uk
+  # Optional extra IP ranges the client confirmed they own (CIDR).
+  netblocks: []
+  # Organisation names as they appear in WHOIS/RDAP/ASN records.
+  # Used to decide if an IP is client-owned or third-party hosting.
+  org_names:
+    - "ACME Corp"
+    - "ACME Corporation Ltd"
+  # Hosts/domains to drop even if they match (e.g. sold brands).
+  exclude:
+    - legacy.acme.com
+  # Email domains used when filtering breach and employee data.
+  # Defaults to scope.domains if empty.
+  email_domains: []
+
+options:
+  # Active checks touch client infrastructure (HTTP probing, AXFR attempt).
+  # Leave false unless your authorisation covers it. CLI --active overrides.
+  active: false
+  dns_resolvers: ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+  threads: 20
+  http_timeout: 15
+  # Max results pulled from DeHashed (each page costs credits).
+  dehashed_max_results: 5000
+  # Google dork provider: google_cse | serpapi | brave | none
+  dork_provider: google_cse
+  dork_max_results_per_query: 20
+  # Pause between dork queries (seconds) to respect provider rate limits.
+  dork_delay: 1.5
