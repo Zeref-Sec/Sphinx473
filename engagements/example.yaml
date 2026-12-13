@@ -23,6 +23,14 @@ scope:
   # Hosts/domains to drop even if they match (e.g. sold brands).
   exclude:
     - legacy.acme.com
+  # Company names as written on LinkedIn profiles ("Title at <name>").
+  # Defaults to org_names. Used for staff discovery via search APIs.
+  linkedin_company_names:
+    - "ACME"
+  # Client's GitHub organisation(s): public members + commit emails.
+  github_orgs: []
+  # UK Companies House numbers: current directors/officers (free API key).
+  companies_house_numbers: []
   # Email domains used when filtering breach and employee data.
   # Defaults to scope.domains if empty.
   email_domains: []
@@ -41,3 +49,9 @@ options:
   dork_max_results_per_query: 20
   # Pause between dork queries (seconds) to respect provider rate limits.
   dork_delay: 1.5
+  # Download public documents (from dork/Wayback hits on in-scope hosts) to
+  # extract author/username metadata. Sends requests to client web servers.
+  fetch_documents: false
+  max_documents: 150
+  # Fill in likely emails for named staff using the observed email pattern.
+  infer_emails: true

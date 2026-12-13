@@ -86,10 +86,17 @@ def tables(ds: Dataset) -> dict[str, tuple[list[str], list[list]]]:
     )
 
     t["people"] = (
-        ["Name", "Email", "Position", "Department", "LinkedIn", "Hunter confidence", "Breach records", "Sources"],
-        [[p.name or "", p.email or "", p.position or "", p.department or "", p.linkedin or "",
+        ["Name", "Email", "Email status", "Position", "Department", "LinkedIn", "Other profiles",
+         "Hunter confidence", "Breach records", "Sources"],
+        [[p.name or "", p.email or "", ("inferred from pattern" if p.email_inferred else "observed") if p.email else "",
+          p.position or "", p.department or "", p.linkedin or "", ", ".join(p.profiles),
           p.confidence if p.confidence is not None else "", p.in_breaches, ", ".join(sorted(p.sources))]
          for p in sorted(ds.people.values(), key=lambda p: ((p.name or "~").lower(), p.email or ""))],
+    )
+    t["documents"] = (
+        ["URL", "Author", "Last modified by", "Creator tool", "Producer", "Company", "Created", "Modified", "Title"],
+        [[d.url, d.author or "", d.last_modified_by or "", d.creator_tool or "", d.producer or "", d.company or "",
+          d.created or "", d.modified or "", d.title or ""] for d in ds.documents],
     )
 
     by_db: dict[str, list] = defaultdict(list)
@@ -222,7 +229,7 @@ def stats(ds: Dataset) -> dict:
     }
 
 
-def write_findings_export(ds: Dataset, outdir: Path) -> None:
+def write_findings_export(ds: Dataset, outdir: Path, parts=("csv", "json", "md")) -> None:
     """Flat findings for Canopy: CSV + JSON + one Markdown file each.
     Column names are generic; map them in Canopy's import or copy/paste
     the Markdown files into the finding editor."""
@@ -236,12 +243,14 @@ def write_findings_export(ds: Dataset, outdir: Path) -> None:
         "affected_assets": "\n".join(f.affected), "evidence": "\n".join(f.evidence),
         "references": "\n".join(f.references),
     } for f in ds.findings]
-    with open(d / "findings_canopy.csv", "w", newline="", encoding="utf-8-sig") as fh:
-        w = csv.DictWriter(fh, fieldnames=cols)
-        w.writeheader()
-        w.writerows(rows)
-    (d / "findings_canopy.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
-    for f in ds.findings:
+    if "csv" in parts:
+        with open(d / "findings_canopy.csv", "w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.DictWriter(fh, fieldnames=cols)
+            w.writeheader()
+            w.writerows(rows)
+    if "json" in parts:
+        (d / "findings_canopy.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    for f in (ds.findings if "md" in parts else []):
         safe = "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in f.title)[:70].strip().replace(" ", "_")
         md = [f"# {f.id} - {f.title}", "", f"**Severity:** {f.severity.title()}  ", f"**Category:** {f.category}", "",
               "## Description", f.description, "", "## Impact", f.impact, "", "## Recommendation", f.recommendation, ""]
@@ -295,12 +304,42 @@ def write_markdown(ds: Dataset, path: Path) -> None:
     path.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
-def write_all(ds: Dataset, outdir: Path) -> list[Path]:
+# Selectable output formats: key -> (label, description)
+FORMATS = {
+    "xlsx": ("Excel workbook", "sphinx_report.xlsx - summary + one filterable sheet per table"),
+    "markdown": ("Markdown report", "report.md - narrative draft with findings and host inventory"),
+    "canopy_csv": ("Findings CSV (Canopy)", "findings/findings_canopy.csv - one row per finding"),
+    "canopy_json": ("Findings JSON (Canopy)", "findings/findings_canopy.json"),
+    "finding_md": ("Finding Markdown files", "findings/SPX-NNN_*.md - paste into Canopy's finding editor"),
+    "csv": ("Data tables (CSV)", "csv/*.csv - every asset/people/breach/dork table"),
+    "json": ("Reviewed dataset (JSON)", "data.json - full dataset after exclusions"),
+}
+DEFAULT_FORMATS = tuple(FORMATS)
+
+
+def write_selected(ds: Dataset, outdir: Path, formats=DEFAULT_FORMATS) -> list[Path]:
+    """Write the chosen formats. Never touches sphinx.json (the raw data)."""
+    outdir = Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    ds.save(outdir / "sphinx.json")
-    write_csvs(ds, outdir)
-    write_xlsx(ds, outdir / "sphinx_report.xlsx")
-    write_markdown(ds, outdir / "report.md")
-    write_findings_export(ds, outdir)
-    return [outdir / "sphinx.json", outdir / "sphinx_report.xlsx", outdir / "report.md", outdir / "findings",
-            outdir / "csv"]
+    formats = set(formats)
+    unknown = formats - set(FORMATS)
+    if unknown:
+        raise ValueError(f"unknown format(s): {', '.join(sorted(unknown))}")
+    written = []
+    if "json" in formats:
+        ds.save(outdir / "data.json")
+        written.append(outdir / "data.json")
+    if "csv" in formats:
+        write_csvs(ds, outdir)
+        written.append(outdir / "csv")
+    if "xlsx" in formats:
+        write_xlsx(ds, outdir / "sphinx_report.xlsx")
+        written.append(outdir / "sphinx_report.xlsx")
+    if "markdown" in formats:
+        write_markdown(ds, outdir / "report.md")
+        written.append(outdir / "report.md")
+    parts = [p for k, p in (("canopy_csv", "csv"), ("canopy_json", "json"), ("finding_md", "md")) if k in formats]
+    if parts:
+        write_findings_export(ds, outdir, parts)
+        written.append(outdir / "findings")
+    return written

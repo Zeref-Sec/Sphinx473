@@ -13,6 +13,8 @@ dependencies = [
     "dnspython>=2.6",
     "PyYAML>=6.0",
     "openpyxl>=3.1",
+    "pypdf>=4.0",
+    "Flask>=3.0",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +25,9 @@ sphinx = "sphinx_osint.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+sphinx_osint = ["web/templates/*.html", "web/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

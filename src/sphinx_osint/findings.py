@@ -69,7 +69,8 @@ def generate(ds: Dataset) -> list[Finding]:
     out: list[Finding] = []
     for rule in (
         _exposed_services, _shodan_cves, _edge_devices, _takeovers, _email_security, _domain_registration,
-        _breaches, _dorks, _archived_files, _code_leaks, _nonprod, _tls, _axfr, _surface_summary,
+        _breaches, _dorks, _archived_files, _code_leaks, _doc_metadata, _staff_exposure, _nonprod, _tls, _axfr,
+        _surface_summary,
     ):
         out.extend(rule(ds))
     out.sort(key=lambda f: (SEV_ORDER.get(f.severity, 9), f.category, f.title))
@@ -359,6 +360,59 @@ def _code_leaks(ds: Dataset):
             affected=[c.url for c in ds.code][:100],
             evidence=["Source: GitHub code search API."],
         )
+
+
+def _doc_metadata(ds: Dataset):
+    if not ds.documents:
+        return
+    people, users, tools = set(), set(), set()
+    for d in ds.documents:
+        for who in (d.author, d.last_modified_by):
+            if not who:
+                continue
+            (people if " " in who.strip() else users).add(who.strip())
+        for t in (d.creator_tool, d.producer):
+            if t:
+                tools.add(t)
+    if not (people or users):
+        return
+    yield _f(
+        title="Document metadata discloses staff names, usernames and software",
+        severity="low",
+        category="Information Disclosure",
+        description=(f"Metadata in {len(ds.documents)} public document(s) revealed {len(people)} personal name(s), "
+                     f"{len(users)} probable username(s) and {len(tools)} software product/version string(s)."),
+        impact=("Usernames reveal the internal account naming convention (useful for password spraying), names "
+                "support targeted phishing, and software versions help attackers craft malicious documents."),
+        recommendation=("Strip metadata from documents before publishing (e.g. Office 'Inspect Document', "
+                        "exiftool, or a DLP/publishing pipeline step) and remove outdated documents."),
+        affected=sorted(users)[:50] + sorted(people)[:50],
+        evidence=[f"Software: {', '.join(sorted(tools)[:15])}"] + [d.url for d in ds.documents[:20]],
+    )
+
+
+def _staff_exposure(ds: Dataset):
+    named = [p for p in ds.people.values() if p.name]
+    if len(named) < 5:
+        return
+    roles = [p for p in named if p.position and any(k in p.position.lower() for k in (
+        "finance", "account", "payroll", "hr", "human resources", "it ", "helpdesk", "help desk", "admin",
+        "director", "chief", "cfo", "ceo", "cto", "ciso", "executive", "assistant"))]
+    pattern = "; ".join(sorted(set(ds.email_pattern.values())))
+    yield _f(
+        title="Staff identities and email format publicly discoverable",
+        severity="info",
+        category="Social Engineering",
+        description=(f"{len(named)} named staff members were identified from public sources"
+                     + (f", including {len(roles)} in roles commonly targeted by phishing/BEC (finance, HR, IT, executives)" if roles else "")
+                     + (f". The email address format is predictable ({pattern})." if pattern else ".")),
+        impact=("Attackers can build accurate target lists for phishing, business email compromise and password "
+                "spraying without any interaction with the organisation."),
+        recommendation=("Run regular phishing awareness training (prioritising high-risk roles), enforce MFA, "
+                        "monitor for impersonation domains, and review what staff publish about internal roles/systems."),
+        affected=[f"{p.name} - {p.position}" for p in roles[:40]],
+        evidence=["Sources: " + ", ".join(sorted({s for p in named for s in p.sources}))],
+    )
 
 
 def _nonprod(ds: Dataset):

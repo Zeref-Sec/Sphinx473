@@ -12,7 +12,7 @@ from . import __version__, pipeline
 from .collectors import ALL, PIPELINE
 from .collectors.base import Context
 from .collectors.dorks import manual_links
-from .collectors.people import import_people_csv
+from .collectors.people import import_file
 from .config import load_config
 from .http import Evidence, make_session
 from .models import Dataset
@@ -48,20 +48,31 @@ def cmd_run(a) -> int:
 
 
 def cmd_report(a) -> int:
-    ds = pipeline.rebuild(Path(a.dataset))
-    _print_summary(ds, Path(a.dataset).parent)
+    from .reporting import DEFAULT_FORMATS
+
+    formats = sorted(_csv_set(a.formats)) if a.formats else DEFAULT_FORMATS
+    out = Path(a.output) if a.output else None
+    ds = pipeline.rebuild(Path(a.dataset), formats, out)
+    _print_summary(ds, out or Path(a.dataset).parent)
     return 0
 
 
-def cmd_import_people(a) -> int:
+def cmd_import(a) -> int:
     path = Path(a.dataset)
     ds = Dataset.load(path)
     scope = Scope(ds.scope["domains"], ds.scope.get("netblocks"), ds.scope.get("org_names"),
                   ds.scope.get("exclude"), ds.scope.get("email_domains"))
-    n = import_people_csv(ds, Path(a.csv), scope)
+    n = import_file(ds, Path(a.file), scope, getattr(a, "format", "auto"))
     ds.save(path)
-    print(f"Imported {n} people. Rebuilding exports ...")
+    print(f"Imported {n} record(s). Rebuilding exports ...")
     pipeline.rebuild(path)
+    return 0
+
+
+def cmd_web(a) -> int:
+    from .web.app import serve
+
+    serve(Path(a.root), Path(a.output), a.host, a.port)
     return 0
 
 
@@ -130,14 +141,30 @@ def main(argv=None) -> int:
     r.add_argument("--resume", action="store_true", help="continue a previous run in the same output dir")
     r.set_defaults(fn=cmd_run)
 
-    rp = sub.add_parser("report", help="rebuild findings + exports from sphinx.json (offline)")
+    rp = sub.add_parser("report", help="rebuild findings + exports from sphinx.json + review.json (offline)")
     rp.add_argument("dataset")
+    rp.add_argument("--formats", help="comma list: xlsx,markdown,canopy_csv,canopy_json,finding_md,csv,json")
+    rp.add_argument("-o", "--output", help="write exports here instead of next to the dataset")
     rp.set_defaults(fn=cmd_report)
 
-    ip = sub.add_parser("import-people", help="merge a CSV of manually researched staff")
+    im = sub.add_parser("import", help="merge staff/emails/hosts from theHarvester JSON, CrossLinked or CSV")
+    im.add_argument("dataset")
+    im.add_argument("file")
+    im.add_argument("--format", choices=["auto", "csv", "harvester", "lines"], default="auto",
+                    help="csv: name,email,position,... or CrossLinked names.csv; harvester: theHarvester JSON; "
+                         "lines: one email or full name per line")
+    im.set_defaults(fn=cmd_import)
+    ip = sub.add_parser("import-people", help="alias of 'import' for CSV files")
     ip.add_argument("dataset")
-    ip.add_argument("csv", help="columns: name,email,position,department,linkedin")
-    ip.set_defaults(fn=cmd_import_people)
+    ip.add_argument("file")
+    ip.set_defaults(fn=cmd_import, format="csv")
+
+    wb = sub.add_parser("web", help="start the local review UI")
+    wb.add_argument("--root", default=".", help="project folder (engagements/, .env)")
+    wb.add_argument("--output", default="output", help="results folder")
+    wb.add_argument("--host", default="127.0.0.1")
+    wb.add_argument("--port", type=int, default=8473)
+    wb.set_defaults(fn=cmd_web)
 
     dk = sub.add_parser("dorks", help="write the manual dork checklist only")
     dk.add_argument("-c", "--config", required=True)

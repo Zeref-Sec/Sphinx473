@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ eng.client }} - Sphinx{% endblock %}
+{% block crumbs %}<span class="crumb">{{ eng.client }}</span><span class="crumb muted">{{ eid }}</span>{% endblock %}
+{% block body %}
+<div id="app" data-eid="{{ eid }}">
+  <nav class="tabs" id="tabs">
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="findings">Findings</button>
+    {% for key, label in tables %}<button data-tab="t:{{ key }}">{{ label }}</button>{% endfor %}
+    <button data-tab="export" class="export-tab">Export</button>
+  </nav>
+
+  <section class="view" id="view-overview">
+    <div class="cards" id="sev-cards"></div>
+    <div class="two-col">
+      <div class="panel">
+        <div class="panel-head"><h2>Attack surface</h2><span class="muted small">raw &rarr; after review</span></div>
+        <table class="grid compact" id="stats-table"><tbody></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Collection</h2></div>
+        <dl class="kv" id="eng-meta"></dl>
+        <table class="grid compact" id="runs-table">
+          <thead><tr><th>Source</th><th>Status</th><th class="num">Items</th><th>Detail</th></tr></thead><tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-findings" hidden>
+    <div class="toolbar">
+      <input type="search" id="find-filter" placeholder="Filter findings...">
+      <label class="check"><input type="checkbox" id="find-show-excluded" checked> Show excluded</label>
+      <span class="muted small">Edits are saved to review.json; the raw data is never changed.</span>
+    </div>
+    <div id="findings-list"></div>
+  </section>
+
+  <section class="view" id="view-table" hidden>
+    <div class="toolbar">
+      <input type="search" id="tbl-filter" placeholder="Filter rows...">
+      <select id="tbl-mode">
+        <option value="all">All rows</option>
+        <option value="included">Included only</option>
+        <option value="excluded">Excluded only</option>
+      </select>
+      <button class="btn danger" id="tbl-exclude" disabled>Exclude selected</button>
+      <button class="btn" id="tbl-restore" disabled>Restore selected</button>
+      <span class="muted small" id="tbl-count"></span>
+    </div>
+    <div class="table-wrap"><table class="grid" id="data-table"><thead></thead><tbody></tbody></table></div>
+    <button class="btn more" id="tbl-more" hidden>Show more</button>
+  </section>
+
+  <section class="view" id="view-export" hidden>
+    <div class="panel narrow">
+      <div class="panel-head"><h2>Export</h2><span class="muted small">Exclusions and finding edits are applied</span></div>
+      <form id="export-form">
+        {% for key, (label, desc) in formats.items() %}
+        <label class="fmt"><input type="checkbox" name="fmt" value="{{ key }}" checked>
+          <span><strong>{{ label }}</strong><span class="muted small">{{ desc }}</span></span></label>
+        {% endfor %}
+        <div class="row">
+          <button type="button" class="btn" id="fmt-canopy">Canopy only</button>
+          <button type="button" class="btn" id="fmt-all">All</button>
+          <button type="submit" class="btn primary">Generate &amp; download</button>
+        </div>
+      </form>
+      <p class="muted small" id="export-result"></p>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='engagement.js') }}"></script>{% endblock %}

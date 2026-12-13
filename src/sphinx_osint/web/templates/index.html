@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>Engagements</h2>
+    <span class="muted">Results under the output folder</span>
+  </div>
+  <table class="grid" id="eng-table">
+    <thead><tr><th>Client</th><th>Engagement</th><th>Domains</th><th>Collected</th>
+      <th class="num">Subdomains</th><th class="num">People</th><th class="num">Findings</th><th class="num">Excluded</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p class="empty" id="eng-empty" hidden>No results yet. Start a run below.</p>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>New run</h2></div>
+  <div class="run-form">
+    <label>Engagement file
+      <select id="run-config"></select>
+    </label>
+    <label class="check"><input type="checkbox" id="run-resume"> Resume (same day output)</label>
+    <label class="check"><input type="checkbox" id="run-active"> Active checks (HTTP probe, AXFR)</label>
+    <button class="btn primary" id="run-start">Start run</button>
+  </div>
+  <p class="muted small">Engagement files are read from <code>engagements/*.yaml</code>; API keys from <code>.env</code>.</p>
+  <div id="jobs"></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='index.js') }}"></script>{% endblock %}

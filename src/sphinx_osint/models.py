@@ -78,6 +78,10 @@ class Person:
     confidence: int | None = None
     sources: set[str] = field(default_factory=set)
     in_breaches: int = 0
+    # True when the email was generated from the company's email pattern
+    # rather than observed in a source. Report as "likely", not confirmed.
+    email_inferred: bool = False
+    profiles: list[str] = field(default_factory=list)  # GitHub etc.
 
 
 @dataclass
@@ -113,6 +117,21 @@ class CodeHit:
     url: str
     query: str
     source: str = "github"
+
+
+@dataclass
+class DocMeta:
+    """Metadata pulled from a publicly hosted document."""
+
+    url: str
+    author: str | None = None
+    last_modified_by: str | None = None
+    creator_tool: str | None = None
+    producer: str | None = None
+    created: str | None = None
+    modified: str | None = None
+    title: str | None = None
+    company: str | None = None
 
 
 @dataclass
@@ -154,6 +173,7 @@ class Dataset:
     dorks: list[DorkHit] = field(default_factory=list)
     code: list[CodeHit] = field(default_factory=list)
     urls: list[str] = field(default_factory=list)
+    documents: list[DocMeta] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     runs: list[CollectorRun] = field(default_factory=list)
 
@@ -175,10 +195,25 @@ class Dataset:
         return asset
 
     def add_person(self, email: str | None, source: str, **attrs) -> Person:
-        key = (email or attrs.get("name") or "").lower()
-        p = self.people.get(key)
+        """Add or merge a person. Matches on email first, then on normalised
+        name, so a LinkedIn name and a Hunter email for the same person merge."""
+        email = email.lower() if email else None
+        name_key = norm_name(attrs.get("name"))
+        p = self.people.get(email) if email else None
+        if p is None and name_key:
+            p = self.people.get(name_key) or next(
+                (x for x in self.people.values() if norm_name(x.name) == name_key), None)
+            if p is not None and email and p.email and p.email != email and not p.email_inferred:
+                p = None  # same name, different confirmed email: two people
         if p is None:
-            p = self.people[key] = Person(email=email)
+            p = Person(email=email)
+            self.people[email or name_key] = p
+        elif email and (not p.email or p.email_inferred):
+            # upgrade inferred/missing email to an observed one; re-key
+            old = next(k for k, v in self.people.items() if v is p)
+            del self.people[old]
+            p.email, p.email_inferred = email, False
+            self.people[email] = p
         p.sources.add(source)
         for k, v in attrs.items():
             if v and not getattr(p, k, None):
@@ -210,9 +245,17 @@ class Dataset:
         ds.dorks = [DorkHit(**x) for x in d["dorks"]]
         ds.code = [CodeHit(**x) for x in d["code"]]
         ds.urls = d.get("urls", [])
+        ds.documents = [DocMeta(**x) for x in d.get("documents", [])]
         ds.findings = [Finding(**f) for f in d["findings"]]
         ds.runs = [CollectorRun(**r) for r in d["runs"]]
         return ds
+
+
+def norm_name(name: str | None) -> str | None:
+    if not name:
+        return None
+    parts = "".join(c if c.isalpha() or c.isspace() else " " for c in name.lower()).split()
+    return " ".join(parts) or None
 
 
 def _json_default(o):

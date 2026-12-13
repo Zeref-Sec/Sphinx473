@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 from . import findings, reporting
+from .review import apply_review, load_review
 from .collectors import PIPELINE
 from .collectors.base import Context
 from .config import Config
@@ -79,13 +80,18 @@ def run(cfg: Config, outdir: Path, active: bool, only: set[str] | None = None, s
         ds.save(checkpoint)
 
     ds.findings = findings.generate(ds)
-    reporting.write_all(ds, outdir)
-    return ds
+    ds.save(checkpoint)
+    reviewed = apply_review(ds, load_review(outdir))
+    reporting.write_selected(reviewed, outdir)
+    return reviewed
 
 
-def rebuild(dataset_path: Path) -> Dataset:
-    """Regenerate findings + exports from a saved dataset (no network)."""
+def rebuild(dataset_path: Path, formats=reporting.DEFAULT_FORMATS, outdir: Path | None = None) -> Dataset:
+    """Regenerate findings + exports from saved data + review.json (offline)."""
+    dataset_path = Path(dataset_path)
     ds = Dataset.load(dataset_path)
     ds.findings = findings.generate(ds)
-    reporting.write_all(ds, dataset_path.parent)
-    return ds
+    ds.save(dataset_path)
+    reviewed = apply_review(ds, load_review(dataset_path.parent))
+    reporting.write_selected(reviewed, outdir or dataset_path.parent, formats)
+    return reviewed

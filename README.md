@@ -15,7 +15,13 @@ Use it **only against organisations you are authorised to assess**. Record the a
 | Resolution | public resolvers, wildcard detection, dangling-CNAME takeover candidates | no |
 | Infrastructure | ASN (Team Cymru), RDAP netblock owner, ownership: client / cloud / CDN / third-party | no |
 | Services | Shodan host data (ports, banners, TLS, version-based CVEs), Shodan search by hostname/cert/org | yes |
-| People | Hunter.io (names, roles, email pattern), manual CSV import (e.g. LinkedIn research) | yes |
+| People | Hunter.io (names, roles, email pattern) | yes |
+| | LinkedIn profiles via search API (`site:linkedin.com/in "Company"`; LinkedIn itself is never queried) | search API key |
+| | GitHub org public members + commit author emails | GitHub token |
+| | UK Companies House current directors/officers | free key |
+| | Document metadata (authors, usernames, software) from archived copies; live copies opt-in | no |
+| | Email inference from the observed address pattern (marked *inferred*) | no |
+| | Imports: theHarvester JSON, CrossLinked CSV/TXT, your own CSV | no |
 | Breach exposure | DeHashed, **metadata only**: passwords/hashes are removed in memory before anything is written | yes |
 | Code leaks | GitHub code search (domain + secret keywords) | yes |
 | Google dorks | 19 dork categories (documents, configs, backups, keys, listings, VCS, paste sites, cloud buckets, shared drives...) via Google Programmable Search, SerpAPI or Brave, plus a manual click-through checklist | yes (checklist: no) |
@@ -27,6 +33,7 @@ Use it **only against organisations you are authorised to assess**. Record the a
 - IPs are **attributed**, not assumed. An IP is marked `client` only when it falls in a configured netblock or its RDAP/ASN owner matches `org_names`. Cloudflare, Akamai and other CDN edges are tagged `cdn` and skipped for Shodan, because their open ports belong to the CDN.
 - Shodan search results are kept only if an in-scope hostname, TLS CN/SAN or org match ties them to the client.
 - Every record keeps its `sources`. Raw API responses are archived in `raw/` as evidence (API keys are masked).
+- People are merged across sources by email, then by normalised name. LinkedIn hits are kept only when the company is in the profile title or named as the employer in the snippet. Ex-employees can still appear, so verify before reporting.
 - Inferred data is labelled as such: Shodan CVEs are version-based, takeovers are candidates, dork hits are unreviewed (capped at Medium until you review them).
 
 ## Setup
@@ -49,12 +56,27 @@ Both `.env` and `engagements/*.yaml` (except the example) are git-ignored, as is
 .venv\Scripts\sphinx run -c engagements\client.yaml --active   # + HTTP probe / AXFR (asks to confirm)
 .venv\Scripts\sphinx run -c engagements\client.yaml --resume   # continue after an interruption / errors
 .venv\Scripts\sphinx run -c engagements\client.yaml --only crtsh,resolve,ip_attribution
-.venv\Scripts\sphinx import-people output\client_2026-12-13\sphinx.json staff.csv
-.venv\Scripts\sphinx report output\client_2026-12-13\sphinx.json   # rebuild exports offline after edits
+.venv\Scripts\sphinx web                                   # review UI at http://127.0.0.1:8473
+.venv\Scripts\sphinx import output\client_2026-12-13\sphinx.json harvester.json   # theHarvester / CrossLinked / CSV
+.venv\Scripts\sphinx report output\client_2026-12-13\sphinx.json --formats canopy_csv,finding_md,xlsx
 .venv\Scripts\sphinx dorks -c engagements\client.yaml       # just the manual dork checklist
 ```
 
 Progress is checkpointed to `sphinx.json` after each collector. One failing source never stops the run, and failures are listed at the end and in `collector_runs`.
+
+## Web UI (`sphinx web`)
+
+A local review console for results in `output/`:
+
+- **Overview**: severity counts, attack-surface stats (raw vs after review), per-source collection status.
+- **Findings**: edit title, severity, description, impact and recommendation, add analyst notes, or exclude a finding. Only real changes are stored, so regenerated text isn't hidden by stale copies.
+- **Data tabs** (subdomains, IPs, services, people, breaches, dorks, code, documents, archived URLs): filter, select and **exclude false positives** with a reason. Exclusions flow through to the findings automatically. For example, excluding a test account drops it from the breach finding and recalculates severity.
+- **Export**: tick the formats you want (Canopy only, XLSX, Markdown, CSVs, JSON) and download a zip. Exports go to `exports/<timestamp>/` inside the engagement folder.
+- **Runs**: start a run from any `engagements/*.yaml` (passive, resume or active) and watch the log.
+
+Review decisions are saved to `review.json` next to `sphinx.json`. The raw data is never changed, so every exclusion is reversible and recorded with its reason and timestamp. The CLI `report` command uses the same review file.
+
+The UI binds to `127.0.0.1` only. Write requests need a per-session token, and non-loopback Host headers are rejected, which blocks CSRF and DNS-rebinding attempts from other sites you have open.
 
 ## Outputs (`output/<client>_<date>/`)
 
@@ -76,7 +98,10 @@ Column names in `findings_canopy.csv` are generic. Map them to your Canopy findi
 - **Google dorking**: scraping google.com directly breaches Google's terms and triggers CAPTCHAs, so it is not supported. Set `options.dork_provider` to `google_cse`, `serpapi` or `brave`. Google has closed its Custom Search JSON API to new customers and is retiring it, so if your key doesn't work, use SerpAPI or Brave. For `google_cse`, the engine must be set to *Search the entire web*. The checklist (`dork_checklist` sheet) is always produced for manual review.
 - **DeHashed**: uses the v2 API (`POST https://api.dehashed.com/v2/search`, `Dehashed-Api-Key` header). Each page uses credits, and `dehashed_max_results` caps it.
 - **Shodan**: host lookups work on any paid key. Search and DNS endpoints need a membership with query credits.
-- **LinkedIn**: not scraped (it breaches LinkedIn's terms). Research staff manually and load them with `import-people` (template in `templates/people_import.csv`).
+- **LinkedIn**: never scraped or logged into, since that breaches LinkedIn's terms. Profile titles come from search engine results via your search API, which is the same technique CrossLinked uses. Tools that need a LinkedIn login (e.g. linkedin2username) are deliberately not integrated.
+- **theHarvester / CrossLinked**: run them yourself and `sphinx import` the output (`theHarvester -d acme.com -b all -f out` gives `out.json`; CrossLinked gives `names.csv` / `names.txt`). Scope is enforced on import.
+- **Companies House**: free key from the Companies House developer hub. Set `scope.companies_house_numbers`.
+- **Document metadata**: archived document copies come from archive.org (passive). Set `options.fetch_documents: true` to also download live documents from client hosts.
 
 ## Development
 

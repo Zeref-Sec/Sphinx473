@@ -108,7 +108,8 @@ def test_findings(ds):
 
 def test_exports_and_roundtrip(ds, tmp_path: Path):
     ds.findings = findings.generate(ds)
-    reporting.write_all(ds, tmp_path)
+    ds.save(tmp_path / "sphinx.json")
+    reporting.write_selected(ds, tmp_path)
     for p in ("sphinx.json", "sphinx_report.xlsx", "report.md", "findings/findings_canopy.csv",
               "csv/subdomains.csv", "csv/breached_accounts.csv", "csv/dork_checklist.csv"):
         assert (tmp_path / p).exists(), p

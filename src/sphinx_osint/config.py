@@ -20,6 +20,7 @@ API_KEY_NAMES = [
     "GOOGLE_CSE_ID",
     "SERPAPI_API_KEY",
     "BRAVE_API_KEY",
+    "COMPANIES_HOUSE_API_KEY",
 ]
 
 
@@ -56,6 +57,12 @@ class Options:
     dork_provider: str = "google_cse"
     dork_max_results_per_query: int = 20
     dork_delay: float = 1.5
+    # Download public documents from in-scope hosts to read their metadata
+    # (authors, usernames, software). Sends requests to client web servers.
+    fetch_documents: bool = False
+    max_documents: int = 150
+    # Generate likely emails for named staff from the observed email pattern.
+    infer_emails: bool = True
 
 
 @dataclass
@@ -68,6 +75,9 @@ class Config:
     email_domains: list[str]
     options: Options
     keys: dict[str, str]
+    github_orgs: list[str] = field(default_factory=list)
+    companies_house_numbers: list[str] = field(default_factory=list)
+    linkedin_company_names: list[str] = field(default_factory=list)
 
     def key(self, name: str) -> str | None:
         v = self.keys.get(name)
@@ -104,4 +114,8 @@ def load_config(path: str | Path, env_file: str | Path = ".env") -> Config:
         email_domains=[e.lower() for e in (scope.get("email_domains") or domains)],
         options=options,
         keys=keys,
+        github_orgs=scope.get("github_orgs", []) or [],
+        companies_house_numbers=[str(n).strip().upper() for n in scope.get("companies_house_numbers", []) or []],
+        linkedin_company_names=scope.get("linkedin_company_names") or scope.get("org_names") or
+        [eng.get("client", domains[0])],
     )

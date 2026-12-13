@@ -193,7 +193,8 @@ class GitHubCode(Collector):
 
 
 def import_people_csv(ds: Dataset, path: Path, scope) -> int:
-    """Merge manually researched staff (columns: name,email,position,department,linkedin)."""
+    """Merge staff from a CSV. Accepts our template (name,email,position,
+    department,linkedin) and CrossLinked's names.csv (Name,Title,URL)."""
     n = 0
     with open(path, newline="", encoding="utf-8-sig") as fh:
         for row in csv.DictReader(fh):
@@ -202,11 +203,65 @@ def import_people_csv(ds: Dataset, path: Path, scope) -> int:
             if email and not scope.email_in_scope(email):
                 log.warning("skipping out-of-scope email %s", email)
                 continue
-            if not email and not row.get("name"):
+            name = row.get("name") or row.get("full name") or None
+            if not email and not name:
                 continue
+            url = row.get("linkedin") or row.get("url") or ""
             ds.add_person(
-                email, "manual", name=row.get("name") or None, position=row.get("position") or row.get("title") or None,
-                department=row.get("department") or None, linkedin=row.get("linkedin") or None,
+                email, "manual", name=name, position=row.get("position") or row.get("title") or None,
+                department=row.get("department") or None,
+                linkedin=url if "linkedin.com" in url else None,
             )
             n += 1
     return n
+
+
+def import_harvester_json(ds: Dataset, path: Path, scope) -> int:
+    """Merge theHarvester JSON output (-f out -> out.json): emails, hosts and
+    any people/LinkedIn name lists it contains. Scope is enforced."""
+    import json
+
+    from ..scope import normalise_host
+
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    n = 0
+    for e in data.get("emails", []) or []:
+        if scope.email_in_scope(e):
+            ds.add_person(e.lower(), "theharvester")
+            n += 1
+    for key in ("linkedin_people", "people", "names"):
+        for nm in data.get(key, []) or []:
+            if isinstance(nm, str) and len(nm.split()) >= 2:
+                ds.add_person(None, "theharvester", name=nm.strip())
+                n += 1
+    for h in data.get("hosts", []) or []:
+        host = normalise_host(str(h).split(":", 1)[0])
+        if host and scope.host_in_scope(host):
+            ds.add_subdomain(host, scope.root_for(host), "theharvester")
+            n += 1
+    return n
+
+
+def import_lines(ds: Dataset, path: Path, scope) -> int:
+    """One email or full name per line (e.g. CrossLinked names.txt)."""
+    n = 0
+    for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+        v = line.strip()
+        if not v or v.startswith("#"):
+            continue
+        if "@" in v:
+            if scope.email_in_scope(v):
+                ds.add_person(v.lower(), "manual")
+                n += 1
+        elif len(v.split()) >= 2:
+            ds.add_person(None, "manual", name=v)
+            n += 1
+    return n
+
+
+def import_file(ds: Dataset, path: Path, scope, fmt: str = "auto") -> int:
+    path = Path(path)
+    if fmt == "auto":
+        suffix = path.suffix.lower()
+        fmt = {"json": "harvester", ".json": "harvester", ".csv": "csv"}.get(suffix, "lines")
+    return {"csv": import_people_csv, "harvester": import_harvester_json, "lines": import_lines}[fmt](ds, path, scope)

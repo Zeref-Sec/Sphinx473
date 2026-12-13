@@ -16,3 +16,6 @@ venv/
 .pytest_cache/
 build/
 dist/
+
+# Local tool settings (machine-specific paths)
+.claude/
